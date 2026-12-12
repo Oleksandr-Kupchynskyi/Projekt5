@@ -2,6 +2,7 @@
 """Automatyczne pomiary czasu programu obliczającego przybliżenie PI."""
 
 import csv
+import math
 import re
 import subprocess
 import sys
@@ -14,13 +15,12 @@ TIMEOUT_SECONDS = 600
 
 # Wyrażenia odpowiadają etykietom wypisywanym przez aktualny program C++.
 PI_PATTERN = re.compile(
-    r"^Przyblizona wartosc PI:\s*"
+    r"Przyblizona wartosc PI:\s*"
     r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)",
     re.MULTILINE,
 )
 TIME_PATTERN = re.compile(
-    r"^Czas obliczen:\s*"
-    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*s\b",
+    r"^Czas obliczen:\s*(\S+)\s*s\b",
     re.MULTILINE,
 )
 
@@ -83,13 +83,37 @@ def run_test(executable, subdivisions, thread_count):
     row["pi_approximation"] = output_value(PI_PATTERN, stdout)
     row["elapsed_seconds"] = output_value(TIME_PATTERN, stdout)
 
+    if not row["pi_approximation"]:
+        print(
+            "Nie znaleziono przybliżenia PI w wyjściu programu.",
+            file=sys.stderr,
+        )
+        print(f"stdout:\n{stdout or '<puste>'}", file=sys.stderr)
+        print(f"stderr:\n{stderr or '<puste>'}", file=sys.stderr)
+
+    elapsed_error = ""
+    if row["elapsed_seconds"]:
+        try:
+            elapsed_time = float(row["elapsed_seconds"])
+        except ValueError:
+            elapsed_error = "Czas obliczeń nie jest poprawną liczbą."
+        else:
+            if not math.isfinite(elapsed_time):
+                elapsed_error = "Czas obliczeń nie jest wartością skończoną."
+            elif elapsed_time < 0:
+                elapsed_error = "Czas obliczeń jest ujemny."
+
     if completed.returncode != 0:
         details = stderr.strip() or stdout.strip()
         row["error"] = f"Program zakończył się kodem {completed.returncode}."
         if details:
             row["error"] += f" Szczegóły: {details}"
+        if elapsed_error:
+            row["error"] += f" {elapsed_error}"
     elif not row["elapsed_seconds"]:
         row["error"] = "Nie znaleziono czasu obliczeń w wyjściu programu."
+    elif elapsed_error:
+        row["error"] = elapsed_error
     elif not row["pi_approximation"]:
         row["error"] = "Nie znaleziono przybliżenia PI w wyjściu programu."
     else:
@@ -142,6 +166,14 @@ def generate_plot(plot_path, rows):
 def main():
     script_directory = Path(__file__).resolve().parent
     executable = executable_path(script_directory)
+    if not executable.exists() or not executable.is_file():
+        print(
+            f"Brak pliku wykonywalnego lub wskazana ścieżka nie jest plikiem: "
+            f"{executable}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     results_path = script_directory / "results.csv"
     plot_path = script_directory / "benchmark.png"
     total_tests = len(SUBDIVISIONS_TO_TEST) * len(THREAD_COUNTS)
